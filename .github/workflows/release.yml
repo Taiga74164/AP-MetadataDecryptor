@@ -1,15 +1,15 @@
 name: Build & Release
 
 # Builds a standalone Windows exe with PyInstaller and attaches it to a release.
-# Triggers on pushing a version tag (e.g. v1.1.0) or manually.
+# Triggers on pushing a version tag (e.g. 1.1.0) or manually.
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '[0-9]*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.1.0)'
+        description: 'Release version tag (e.g. 1.1.0)'
         required: true
 
 permissions:

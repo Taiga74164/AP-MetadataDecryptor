@@ -1,92 +1,43 @@
 name: Build & Release
 
-# Builds Release|x64 and publishes a GitHub release on every push to main.
-#
-# Version selection (first match wins):
-#   1. "version" input when run manually (workflow_dispatch)
-#   2. VERSION file at the repo root, if that tag doesn't exist yet
-#   3. Latest semver tag with the patch number bumped (1.0.0 -> 1.0.1)
+# Builds a standalone Windows exe with PyInstaller and attaches it to a release.
+# Triggers on pushing a version tag (e.g. v1.1.0) or manually.
 
 on:
   push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - '.gitignore'
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.2.0). Leave empty to auto-bump patch.'
-        required: false
+        description: 'Release version tag (e.g. v1.1.0)'
+        required: true
 
 permissions:
   contents: write
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 jobs:
   build-release:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
         with:
-          fetch-depth: 0
+          python-version: '3.12'
 
-      - uses: microsoft/setup-msbuild@v2
+      - name: Install deps
+        run: pip install -r requirements.txt pyinstaller
 
-      - name: Build
-        run: msbuild AP-MetadataDecryptor.sln /m /p:Configuration=Release /p:Platform=x64
+      - name: Build exe
+        run: pyinstaller --onefile --collect-all unicorn --name AP-MetadataDecryptor decrypt.py
 
-      - name: Determine version
-        id: version
-        shell: bash
-        env:
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-        run: |
-          set -euo pipefail
-          tag_exists() { git rev-parse -q --verify "refs/tags/$1" >/dev/null; }
-
-          ver="${INPUT_VERSION#v}"
-          if [ -z "$ver" ] && [ -f VERSION ]; then
-            file_ver="$(tr -d '[:space:]' < VERSION)"
-            file_ver="${file_ver#v}"
-            if [ -n "$file_ver" ] && ! tag_exists "$file_ver"; then
-              ver="$file_ver"
-            fi
-          fi
-
-          if [ -z "$ver" ]; then
-            latest="$(git tag --list | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1 || true)"
-            if [ -z "$latest" ]; then
-              ver="1.0.0"
-            else
-              IFS=. read -r major minor patch <<< "$latest"
-              ver="$major.$minor.$((patch + 1))"
-            fi
-          fi
-
-          if tag_exists "$ver"; then
-            echo "::error::Tag $ver already exists"
-            exit 1
-          fi
-          echo "Releasing $ver"
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-      - name: Create release
+      - name: Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ github.event.inputs.version || github.ref_name }}
         run: |
-          cat > notes.md <<'EOF'
-          ## Usage:
-          - `AP-MetadataDecryptor.exe <encrypted_metadata.dat> <output_metadata.dat>`
-          EOF
-          gh release create "$VERSION" \
-            "bin/Release-x64/AP-MetadataDecryptor.exe" \
-            --target "$GITHUB_SHA" \
-            --title "AP-MetadataDecryptor v$VERSION" \
-            --notes-file notes.md \
+          gh release create "$TAG" \
+            dist/AP-MetadataDecryptor.exe \
+            --title "AP-MetadataDecryptor $TAG" \
             --generate-notes
